@@ -1,52 +1,15 @@
 const blankPages = new Set(['about:blank', 'about:newtab']);
-
 const defaultCookieStoreId = 'firefox-default';
 const privateCookieStorePrefix = 'firefox-private';
-
-// This is borrowed from the facebook container extension, background.js
 const FACEBOOK_CONTAINER_NAME = 'Facebook';
 
-let lastCookieStoreId = defaultCookieStoreId;
 let abandonedTabId;
+let winCookieMap = {};
 
-// NOTE: This started out with reading the code of a very small corner of the
-// Conex extension, and then stripping out and rewriting much of it.
-
-const openInDifferentContainer = function(cookieStoreId, tab, urlOverride) {
-  const tabProperties = {
-    active: true,
-    cookieStoreId: cookieStoreId,
-    index: tab.index + 1,
-    openerTabId: tab.openerTabId
-  };
-
-  const url = urlOverride || tab.url;
-  if (!blankPages.has(url)) {
-    tabProperties.url = url;
-  }
-
-  console.debug('openInDifferentContainer', tabProperties);
-
-  // TODO: this isn't ideal, as it causes a flicker when creating the tab, and
-  // breaks the normal close-tab stack. However, I can't see a way to change
-  // the cookieStore without making a new tab, or to hook in at the pre-tab-
-  // opening stage.
-  browser.tabs.create(tabProperties);
-  browser.tabs.remove(tab.id);
-  abandonedTabId = tab.id;
-};
-
-const updateLastCookieStoreId = function(tab) {
-  if (
-    (!blankPages.has(tab.url) || tab.cookieStoreId != defaultCookieStoreId)
-    && tab.cookieStoreId != lastCookieStoreId
-    && !tab.cookieStoreId.startsWith(privateCookieStorePrefix)
-  ) {
-    console.debug(`cookieStoreId changed from ${lastCookieStoreId} -> ${tab.cookieStoreId}`);
-    lastCookieStoreId = tab.cookieStoreId;
-  }
-};
-
+/**
+ * Returns true if the url is "privileged",
+ * that means one of the firefox's internal URLs
+ */
 const isPrivilegedURL = function(url) {
   return url.startsWith('about:') ||
     url.startsWith('chrome:') ||
@@ -57,7 +20,95 @@ const isPrivilegedURL = function(url) {
   
 }
 
+function getWindowConfiguredId(windowId) {
+  return winCookieMap[windowId];
+}
+
+/**
+ * Reurns a thenable with the facebookid or null
+ * e.g.: getFacebookContainerId().then(fbid => console.log('fbid', fbid));
+ */
+function getFacebookContainerId() {
+  return browser.contextualIdentities.query({name: FACEBOOK_CONTAINER_NAME}).then(
+    contexts => {
+      if (contexts.length > 0)
+        return contexts[0].cookieStoreId;
+      else
+        return null;
+    },
+    error => {
+      console.log('error obtaining fb context', error);
+      return null;
+    });
+}
+
+/**
+ * Accepts the default cookie store id for the window from the configuration page
+ */
+function setWindowCookieStoreId(windowId, cookieStoreId) {
+    browser.windows.get(windowId).then(w => {
+      console.debug('setting cookie store id', windowId, cookieStoreId);
+      winCookieMap[windowId] = cookieStoreId;
+  });
+}
+
+/**
+ * Returns a thenable with the configured cookie store id from this window
+ */
+function getWindowCookieStoreId(windowId) {
+    return browser.windows.get(windowId).then(w => {
+      let windowCookieStoreId = winCookieMap[windowId];
+      if (windowCookieStoreId && !windowCookieStoreId.startsWith('__')) { // This means we will be using the first tab
+        console.debug('cookie store id found in window', windowCookieStoreId);
+        return windowCookieStoreId;
+      }
+      else {
+        console.debug('cookie store id from first tabl');
+        return getFirstTabCookieStoreId(windowId);
+      }
+    });
+}
+
+
+/**
+ * Returns a thenable with the first tab's cookie store id
+ */
+function getFirstTabCookieStoreId(windowId) {
+    return browser.tabs.query({windowId: windowId}).then(tabs => {
+      return tabs[0].cookieStoreId;
+    },
+    error => {
+      console.error(error);
+      return null;
+    });
+}
+
+/**
+ * Switch a tab to a new container
+ */
+const switchToContainer = function(cookieStoreId, tab) {
+  const tabProperties = {
+    active: true,
+    cookieStoreId: cookieStoreId,
+    index: tab.index + 1,
+    openerTabId: tab.openerTabId
+  };
+
+  console.log('switchToContainer', tabProperties);
+
+  // TODO: this isn't ideal, as it causes a flicker when creating the tab, and
+  // breaks the normal close-tab stack. However, I can't see a way to change
+  // the cookieStore without making a new tab, or to hook in at the pre-tab-
+  // opening stage.
+  browser.tabs.create(tabProperties);
+  browser.tabs.remove(tab.id);
+  abandonedTabId = tab.id; // TODO: verify if this is needed or not
+};
+
+
+//
 // Event flow is:
+//
 // tab.onCreated (tab URL not yet set)
 // tab.onActivated
 // tab.onUpdated -> status:loading
@@ -65,6 +116,52 @@ const isPrivilegedURL = function(url) {
 // tab.onUpdated -> status:loading + url
 // tab.onUpdated -> status:complete
 
+
+/*
+ onCreated ->
+  opens a tab with
+    a default cookie id 
+    a null url
+
+  When not to switch:
+  * The tab has a container already (user explicit request)
+  * The tab has an operner (ctrl+click)
+  * The tab is the customise tab or add ons. (starts with "about:")
+*/
+
+browser.tabs.onCreated.addListener(tab => {
+  console.debug('tab onCreated', tab);
+
+  if (tab.favIconUrl != undefined && tab.favIconUrl.includes('customize.svg')) {
+    console.debug('Customize tab. Skipping')
+    return;
+  } 
+  if (tab.cookieStoreId != defaultCookieStoreId) {
+    console.debug('Already has container. Skipping')
+    return;
+  }
+  if (tab.openerTabId != undefined) {
+    console.debug('Has an openerTabId. Skipping')
+    return;
+  }
+  if (tab.title.startsWith('about:')) {
+    console.debug('about:* tab. Skipping')
+    return;
+  }
+
+
+  // Get the default window cookie store id and switch the tab
+  getWindowCookieStoreId(tab.windowId).then(windowCookieStoreId => {
+    // Do checks here
+    if (tab.cookieStoreId != windowCookieStoreId)
+      switchToContainer(windowCookieStoreId, tab);
+    else
+      console.debug("Tab matches window cooki store id. Skipping");
+  });
+});
+
+
+/*
 browser.webNavigation.onBeforeNavigate.addListener(details => {
   //console.debug('webNaviagation onBeforeNavigate');
   if (details.tabId == abandonedTabId) {
@@ -77,18 +174,9 @@ browser.webNavigation.onBeforeNavigate.addListener(details => {
   }
 
   // Get the facebook container cookieStoreId. Could this be moved to the setup phase?
-  browser.contextualIdentities.query({name: FACEBOOK_CONTAINER_NAME}).then(contexts => {
-    if (contexts.length > 0)
-      return contexts[0].cookieStoreId;
-    else
-      return null;
-  }, error => {
-    console.log('error obtaining fb context', error);
-    return null;
-  })
-  .then(fbCookieStoreId => {
+  getFacebookContainerId().then(fbCookieStoreId => {
     browser.tabs.get(details.tabId).then(tab => {
-      console.debug('onBeforeNavigate', tab);
+      console.debug('onBeforeNavigate: tab', tab);
       console.debug('blankPages.has(tab.url)', blankPages.has(tab.url));
       console.debug('tab.openerTabId == undefined', tab.openerTabId == undefined);
       console.debug('tab.cookieStoreId', tab.cookieStoreId);
@@ -129,18 +217,5 @@ browser.webNavigation.onBeforeNavigate.addListener(details => {
       }
     }, e => console.error(e));
   }); // Query contexts
-});
-
-
-// DEBUG help for me later:
-/*
-browser.tabs.onCreated.addListener(tab => {
-  console.debug('tab onCreated', tab, tab.url);
-  browser.tabs.get(tab.id).then(tab => {
-    console.log('onCreated tabs.get', tab);
-  })
-});
-browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  console.debug('tab onUpdated', tabId, changeInfo, tab);
 });
 */

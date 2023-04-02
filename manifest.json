@@ -14,11 +14,21 @@
   "background": {
     "scripts": ["swc-background.js"]
   },
+
   "permissions": [
     "<all_urls>",
     "contextualIdentities",
     "cookies",
     "tabs",
     "webNavigation"
-  ]
+  ],
+
+"browser_action": {
+    "browser_style": true,
+    "default_title": "Sticky Window Containers",
+    "default_popup": "context.html",
+    "default_icon": {
+      "96": "icons/sticky-window-containers.svg"
+    }
+  }  
 }
