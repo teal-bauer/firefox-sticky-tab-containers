@@ -1,10 +1,10 @@
 {
   "manifest_version": 2,
-  "name": "Sticky Window Containers",
-  "version": "1.0.4",
+  "name": "Sticky Window Containers Reloaded",
+  "version": "1.0.0",
   "author": "Yiannis Chronakis",
 
-  "description": "Tabs open in the same container as the first tab in the window.",
+  "description": "Makes windows stick to the container of your choice",
 
   "icons": {
     "48": "icons/sticky-window-containers.svg",
@@ -12,7 +12,7 @@
   },
 
   "background": {
-    "scripts": ["swc-background.js"]
+    "scripts": ["background.js"]
   },
 
   "permissions": [
@@ -26,7 +26,7 @@
 "browser_action": {
     "browser_style": true,
     "default_title": "Sticky Window Containers",
-    "default_popup": "context.html",
+    "default_popup": "popup/context.html",
     "default_icon": {
       "96": "icons/sticky-window-containers.svg"
     }

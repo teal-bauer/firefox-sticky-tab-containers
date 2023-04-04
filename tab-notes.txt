@@ -1,0 +1,41 @@
+ onCreated ->
+  opens a tab with
+    a default cookie id 
+    a null url
+
+  When not to switch:
+  * The tab has a container already (user explicit request)
+  * The tab has an operner (ctrl+click)
+  * Customize toolbar tab: title (not url) starts with "about:"
+
+  * Customize:
+    - url: "about:blank"
+    - faviconUrl: "chrome://"
+    - title: "Customize"
+  * Preferences:
+    - title: "about:preferences"
+    - url: "about:blank"
+    - faviconUrl: missing
+  * Addons and themes:
+    - title: "about:addons"
+    - url: "about:blank"
+    - faviconUrl: missing
+* Specific add-on in the add-on page:
+    - title: "about:addons"
+    - url: "about:blank"
+    - faviconUrl: missing
+* Custom add-on page
+    - url: "about:blank"  
+    - title: "a3e4937e-2a55-4609-b049-6d7fb32034fd/settings/settings.html#settings_panels.firefox-default"
+    - faviconUrl: Missing 
+* Updated/Installed add-on poopup
+    - url: "about:blank"
+    - faviconUrl: Missing 
+    - title: "a3e4937e-2a55-4609-b049-6d7fb32034fd/views/update.html"
+* Facebook
+    - url: "about:newtab"
+    - faviconUrl: chrome
+    - title: "facebook.com/"
+    - cookieStoreId: "firefox-container-6"
+
+  
