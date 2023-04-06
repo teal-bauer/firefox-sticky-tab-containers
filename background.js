@@ -6,7 +6,7 @@ const addOnPageRegEx = /^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9
 
 let abandonedTabId;
 let winCookieMap = {};
-
+let clonesMap = {};
 
 function getWindowConfiguredId(windowId) {
   return winCookieMap[windowId];
@@ -71,8 +71,23 @@ function getFirstTabCookieStoreId(windowId) {
     });
 }
 
+
+const isPrivilegedURL = function(url) {
+  return url.startsWith('about:') ||
+    url.startsWith('chrome:') ||
+    url.startsWith('javascript:') ||
+    url.startsWith('data:') ||
+    url.startsWith('file:') ||
+    url.startsWith('moz-extension:');
+}
+
+
 /**
- * Switch a tab to a new container
+ * Switches a tab to a new container
+ * 
+ * Filters out tabs that don't need switch
+ * and tabs coming externally (e.g. OS) which are dealt with the onBeforeNavigate
+ * for performance purposes
  */
 const switchToContainer = function(cookieStoreId, tab) {
   const tabProperties = {
@@ -88,15 +103,96 @@ const switchToContainer = function(cookieStoreId, tab) {
   // breaks the normal close-tab stack. However, I can't see a way to change
   // the cookieStore without making a new tab, or to hook in at the pre-tab-
   // opening stage.
-  browser.tabs.create(tabProperties);
-  browser.tabs.remove(tab.id);
-  abandonedTabId = tab.id; // TODO: verify if this is needed or not
+  browser.tabs.create(tabProperties).then(newTab => {
+    console.debug('created', newTab.id);
+    browser.tabs.remove(tab.id);
+  });
 };
 
+/**
+ * Switch container on navigation
+ */
+const switchToContainerOnNav = function(cookieStoreId, tab, urlOverride) {
+  const tabProperties = {
+    active: true,
+    cookieStoreId: cookieStoreId,
+    index: tab.index + 1,
+    openerTabId: tab.openerTabId,
+    url: urlOverride || tab.url
+  };
 
-// browser.tabs.onUpdated.addListener(tabId => {
-//   browser.tabs.get(tabId).then(tab => console.debug('tab onUpdated', tab.favIconUrl, tab));
-// });
+  console.debug('switchToContainerOnNav', tabProperties);
+
+  // TODO: this isn't ideal, as it causes a flicker when creating the tab, and
+  // breaks the normal close-tab stack. However, I can't see a way to change
+  // the cookieStore without making a new tab, or to hook in at the pre-tab-
+  // opening stage.
+  browser.tabs.create(tabProperties);
+  browser.tabs.remove(tab.id);
+};
+
+/*
+ * This should be the most reliable way to get the URL
+ */
+browser.webNavigation.onBeforeNavigate.addListener(details => {
+  console.log('before navigate', details);
+
+  // We should filter out here all cases except opeing from an external link
+  // That is all the previledged URLs
+  if (isPrivilegedURL(details.url)) {
+    console.debug('privileged url', details.url);
+    return;
+  }
+
+  getWindowCookieStoreId(details.windowId).then(windowCookieStoreId => {
+    browser.tabs.get(details.tabId).then(tab => {
+      // Do checks here
+      if (tab.cookieStoreId == defaultCookieStoreId && tab.cookieStoreId != windowCookieStoreId) {
+        switchToContainerOnNav(windowCookieStoreId, tab, details.url);
+      }
+      else {
+        console.debug("Not a new tab. Skipping.");
+      }
+      });
+  });
+
+});
+
+
+/*
+ * This should be the second way to get the URL
+ * satus = loading && url is not empty
+ *
+ * This works but it is slow.
+ */
+browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  console.debug('tab onUpdated', tabId, changeInfo, tab);
+  return;
+
+  if (changeInfo.status == "loading" && changeInfo.url) {
+    let origId = tabId;
+    let cloneId = clonesMap[origId];
+    console.log('onUpdated: cloneid', origId, '->', cloneId);
+    if (cloneId) {
+      let tabProperties = {
+        url: tab.url
+      };
+      browser.tabs.update(cloneId, tabProperties).then(newTab => {
+        console.log("clone url updated", tabProperties.url);
+        browser.tabs.remove(origId);
+        delete clonesMap[origId];
+      });
+    }
+  }
+
+
+});
+
+browser.tabs.onRemoved.addListener((tabId, removeInfo) => {
+   console.debug('tab removed', tabId, 'removeInfo', removeInfo);
+});
+
+
 
 /*
  onCreated ->
@@ -142,10 +238,14 @@ browser.tabs.onCreated.addListener(tab => {
   // Get the default window cookie store id and switch the tab
   getWindowCookieStoreId(tab.windowId).then(windowCookieStoreId => {
     // Do checks here
-    if (tab.cookieStoreId != windowCookieStoreId)
-      switchToContainer(windowCookieStoreId, tab);
-    else
+    if (tab.cookieStoreId != windowCookieStoreId) {
+      // New tab or blank tab
+      if (tab.url.startsWith("about:") && tab.favIconUrl != undefined && tab.favIconUrl.startsWith("chrome://"))
+        switchToContainer(windowCookieStoreId, tab);
+    }
+    else {
       console.debug("Tab matches window cooki store id. Skipping");
+    }
   });
 });
 
