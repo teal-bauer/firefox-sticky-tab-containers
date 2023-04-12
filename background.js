@@ -135,12 +135,12 @@ const switchToContainerOnNav = function(cookieStoreId, tab, urlOverride) {
  * This should be the most reliable way to get the URL
  */
 browser.webNavigation.onBeforeNavigate.addListener(details => {
-  console.log('before navigate', details);
+  // console.log('before navigate', details);
 
   // We should filter out here all cases except opeing from an external link
   // That is all the previledged URLs
   if (isPrivilegedURL(details.url)) {
-    console.debug('privileged url', details.url);
+    // console.debug('privileged url', details.url);
     return;
   }
 
@@ -148,10 +148,11 @@ browser.webNavigation.onBeforeNavigate.addListener(details => {
     browser.tabs.get(details.tabId).then(tab => {
       // Do checks here
       if (tab.cookieStoreId == defaultCookieStoreId && tab.cookieStoreId != windowCookieStoreId) {
+        consle.debug("New tab. Switching container");
         switchToContainerOnNav(windowCookieStoreId, tab, details.url);
       }
       else {
-        console.debug("Not a new tab. Skipping.");
+        // console.debug("Not a new tab. Skipping.");
       }
       });
   });
@@ -166,7 +167,7 @@ browser.webNavigation.onBeforeNavigate.addListener(details => {
  * This works but it is slow.
  */
 browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  console.debug('tab onUpdated', tabId, changeInfo, tab);
+  // console.debug('tab onUpdated', tabId, changeInfo, tab);
   return;
 
   if (changeInfo.status == "loading" && changeInfo.url) {
@@ -189,7 +190,7 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 browser.tabs.onRemoved.addListener((tabId, removeInfo) => {
-   console.debug('tab removed', tabId, 'removeInfo', removeInfo);
+   // console.debug('tab removed', tabId, 'removeInfo', removeInfo);
 });
 
 
