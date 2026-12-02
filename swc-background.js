@@ -41,6 +41,17 @@ const isPrivilegedURL = function(url) {
     url.startsWith('moz-extension:');
 };
 
+// Multi-Account Containers reopens tabs for sites assigned to a container.
+// Reopening them here as well would leave two tabs behind.
+const macAssigned = async function(url) {
+  try {
+    return Boolean(await browser.runtime.sendMessage('@testpilot-containers', {method: 'getAssignment', url}));
+  } catch (e) {
+    // Multi-Account Containers is not installed or disabled.
+    return false;
+  }
+};
+
 const fbCookieStoreId = function() {
   return browser.contextualIdentities.query({name: FACEBOOK_CONTAINER_NAME}).then(
     contexts => contexts.length > 0 ? contexts[0].cookieStoreId : null,
@@ -84,6 +95,10 @@ browser.webNavigation.onBeforeNavigate.addListener(async details => {
     || storeId.startsWith(privateCookieStorePrefix)
     || storeId == await fbCookieStoreId()
   ) {
+    return;
+  }
+
+  if (await macAssigned(details.url)) {
     return;
   }
 
