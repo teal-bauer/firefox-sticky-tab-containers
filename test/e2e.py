@@ -1,7 +1,9 @@
 """End-to-end checks in a real Firefox.
 
 Needs a Firefox build and geckodriver (paths in FIREFOX and GECKODRIVER) and,
-for the Multi-Account Containers checks, its .xpi:
+for the Multi-Account Containers checks, its .xpi. The external-link checks
+need real focus changes, so set WINDOW_MANAGER to a window manager command
+(e.g. openbox) when running under Xvfb:
 
     xvfb-run -a uv run --with selenium python test/e2e.py web-ext-artifacts/addon.zip --mac multi-account-containers.xpi
 """
@@ -48,11 +50,20 @@ def serve():
 
 class Browser:
     def __init__(self, addon, mac):
+        self.wm = None
+        if os.environ.get("WINDOW_MANAGER"):
+            self.wm = subprocess.Popen(os.environ["WINDOW_MANAGER"].split())
+            time.sleep(1.0)
         opts = Options()
         opts.binary_location = FIREFOX
         opts.set_preference("privacy.userContext.enabled", True)
         opts.set_preference("browser.link.open_newwindow", 3)
         opts.set_preference("browser.tabs.warnOnClose", False)
+        # Firefox otherwise picks a container for external links from open tabs
+        # on the same host, which would mask what the add-on does.
+        opts.set_preference("browser.link.force_default_user_context_id_for_external_opens", True)
+        # WebDriver turns this on, which hides OS focus changes from Firefox.
+        opts.set_preference("focusmanager.testmode", False)
         self.d = webdriver.Firefox(options=opts, service=Service(GECKODRIVER, service_args=["--allow-system-access"]))
         if mac:
             self.d.install_addon(mac)
@@ -105,8 +116,34 @@ class Browser:
         """, win, url, ctx)
         time.sleep(1.5)
 
+    def blur(self):
+        """Give X input focus to another application's window."""
+        if not getattr(self, "other_app", None):
+            self.other_app = subprocess.Popen(["xmessage", "-title", "otherapp", "other app"])
+            time.sleep(1.0)
+        wid = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^otherapp$"],
+                             capture_output=True, text=True, check=True).stdout.split()[0]
+        subprocess.run(["xdotool", "windowactivate", "--sync", wid], check=True)
+        time.sleep(0.8)
+
+    def set_option(self, name, value):
+        uuid = self.chrome("""
+            return JSON.parse(Services.prefs.getStringPref('extensions.webextensions.uuids'))['sticky-window-containers@teal.is'];
+        """)
+        self.d.switch_to.window(self.d.window_handles[0])
+        self.d.switch_to.new_window("tab")
+        self.d.get(f"moz-extension://{uuid}/options.html")
+        self.d.execute_async_script("""
+            const [name, value, done] = arguments;
+            browser.storage.sync.set({[name]: value}).then(() => done());
+        """, name, value)
+        self.d.close()
+        self.d.switch_to.window(self.d.window_handles[0])
+        time.sleep(0.5)
+
     def external(self, url):
-        """A link handed over by another application."""
+        """A link handed over by another application, which has focus at the time."""
+        self.blur()
         env = dict(os.environ, MOZ_NO_REMOTE="0")
         subprocess.run([FIREFOX, "--profile", self.profile, "--new-tab", url], env=env, check=True, timeout=30)
         time.sleep(2.0)
@@ -156,7 +193,11 @@ class Browser:
         time.sleep(1.0)
 
     def quit(self):
+        if getattr(self, "other_app", None):
+            self.other_app.kill()
         self.d.quit()
+        if self.wm:
+            self.wm.kill()
 
 
 def tabs_for(tabs, url):
@@ -231,6 +272,30 @@ def main():
             t = [x for x in all_tabs if "assigned6" in x["url"]]
             check("After confirming, the assigned site is open once, in its container",
                   len(t) == 1 and t[0]["ctx"] == BANKING and t[0]["url"] == f"{other}/assigned6", all_tabs)
+        # 7. External links with the option on take the container of the tab
+        #    in front; Reopen in No Container is still left alone.
+        b.close_all_but_first()
+        b.open_tab(0, f"{base}/work7", WORK)
+        b.external(f"{base}/external7off")
+        t = tabs_for(b.tabs(), f"{base}/external7off")
+        check("Option off: external link from a Work tab opens without container", len(t) == 1 and t[0]["ctx"] == 0, t)
+
+        b.set_option("externalLinks", True)
+        b.select(0, 1)
+        b.external(f"{base}/external7on")
+        t = tabs_for(b.tabs(), f"{base}/external7on")
+        check("Option on: external link takes the container of the tab in front", len(t) == 1 and t[0]["ctx"] == WORK, t)
+
+        b.focus(0)
+        b.select(0, 1)
+        b.reopen_in(0, f"{base}/reopen7", 0)
+        t = tabs_for(b.tabs(), f"{base}/reopen7")
+        check("Option on: Reopen in No Container still stays without container", len(t) == 1 and t[0]["ctx"] == 0, t)
+
+        b.open_tab(0, f"{base}/plain7", 0)
+        b.external(f"{base}/external7plain")
+        t = tabs_for(b.tabs(), f"{base}/external7plain")
+        check("Option on: external link from a no-container tab opens without container", len(t) == 1 and t[0]["ctx"] == 0, t)
     finally:
         b.quit()
 
