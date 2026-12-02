@@ -1,23 +1,22 @@
-# Window Containers
+# Sticky Window Containers (fork)
 
-Firefox extension that makes all tabs in a window to "stick" to the same container that the first tab. Effectively making windows behave as "single container windows".
+Firefox extension that opens new tabs in the container of the tab you opened them from. Press Ctrl+T (or click +) while on a Work tab and the page you load opens in Work; do the same from a tab without a container and it stays without one.
 
-This is useful for people like me that assign a whole window to an activity (e.g. work or personal)
-and further move those windows to each own workspace.
+This is a fork of [chronakis/firefox-sticky-window-containers](https://github.com/chronakis/firefox-sticky-window-containers), which takes the container from the first tab in the window. Upstream has had no changes since 2021.
 
-The extensions achieves that by opening all tabs to the same container as the first tab in a window.
-To e.g. create work window, open a window and set the first tab to "work" container.
-All subsequent tabs will open in the same container.
+## Differences from upstream
 
-# Dependencies
+- New tabs take the container of the tab that was active when they were opened, not the window's first tab.
+- Only tabs opened as a new tab page are changed. Links from other applications, tabs opened by other extensions, and "Reopen in Container" keep the container Firefox gave them. Upstream issues 14 and 17.
+- The reopened tab stays in its window instead of jumping to the focused one. Upstream issue 19.
+- Sites assigned to a container in Multi-Account Containers are left to it, so they no longer open twice. Upstream issue 15.
 
-This extension depends on the Multiple Account Containers extension.
+Multi-Account Containers is not required.
 
-# Download
+## Tests
 
-* https://addons.mozilla.org/addon/sticky-window-containers/
+`test/e2e.py` drives a real Firefox through geckodriver and checks the behaviors above. See the docstring for how to run it.
 
-# Credits
+## Credits
 
-This extension is based on https://addons.mozilla.org/addon/sticky-containers/
-(https://github.com/kemayo/firefox-sticky-containers)
+Based on [Sticky Window Containers](https://github.com/chronakis/firefox-sticky-window-containers) by Yiannis Chronakis, itself based on [Sticky Containers](https://github.com/kemayo/firefox-sticky-containers) by kemayo. MPL-2.0.
