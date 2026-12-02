@@ -1,50 +1,35 @@
-const blankPages = new Set(['about:blank', 'about:newtab']);
-
 const defaultCookieStoreId = 'firefox-default';
 const privateCookieStorePrefix = 'firefox-private';
 
 // This is borrowed from the facebook container extension, background.js
 const FACEBOOK_CONTAINER_NAME = 'Facebook';
 
-let lastCookieStoreId = defaultCookieStoreId;
 let abandonedTabId;
 
-// NOTE: This started out with reading the code of a very small corner of the
-// Conex extension, and then stripping out and rewriting much of it.
+// windowId -> {current, previous} active tab ids. A new tab is activated before
+// it navigates, so "previous" is the tab the user opened it from.
+const activeTabs = new Map();
 
-const openInDifferentContainer = function(cookieStoreId, tab, urlOverride) {
+browser.tabs.onActivated.addListener(({tabId, previousTabId, windowId}) => {
+  activeTabs.set(windowId, {current: tabId, previous: previousTabId});
+});
+browser.windows.onRemoved.addListener(windowId => activeTabs.delete(windowId));
+
+const openInDifferentContainer = function(cookieStoreId, tab, url) {
   const tabProperties = {
     active: true,
     cookieStoreId: cookieStoreId,
     index: tab.index + 1,
-    openerTabId: tab.openerTabId
+    openerTabId: tab.openerTabId,
+    url: url,
+    windowId: tab.windowId
   };
-
-  const url = urlOverride || tab.url;
-  if (!blankPages.has(url)) {
-    tabProperties.url = url;
-  }
 
   console.debug('openInDifferentContainer', tabProperties);
 
-  // TODO: this isn't ideal, as it causes a flicker when creating the tab, and
-  // breaks the normal close-tab stack. However, I can't see a way to change
-  // the cookieStore without making a new tab, or to hook in at the pre-tab-
-  // opening stage.
   browser.tabs.create(tabProperties);
   browser.tabs.remove(tab.id);
   abandonedTabId = tab.id;
-};
-
-const updateLastCookieStoreId = function(tab) {
-  if (
-    (!blankPages.has(tab.url) || tab.cookieStoreId != defaultCookieStoreId)
-    && tab.cookieStoreId != lastCookieStoreId
-    && !tab.cookieStoreId.startsWith(privateCookieStorePrefix)
-  ) {
-    console.debug(`cookieStoreId changed from ${lastCookieStoreId} -> ${tab.cookieStoreId}`);
-    lastCookieStoreId = tab.cookieStoreId;
-  }
 };
 
 const isPrivilegedURL = function(url) {
@@ -54,93 +39,53 @@ const isPrivilegedURL = function(url) {
     url.startsWith('data:') ||
     url.startsWith('file:') ||
     url.startsWith('moz-extension:');
-  
-}
+};
 
-// Event flow is:
-// tab.onCreated (tab URL not yet set)
-// tab.onActivated
-// tab.onUpdated -> status:loading
-// webNavigation.onBeforeNavigate -> details.url
-// tab.onUpdated -> status:loading + url
-// tab.onUpdated -> status:complete
+const fbCookieStoreId = function() {
+  return browser.contextualIdentities.query({name: FACEBOOK_CONTAINER_NAME}).then(
+    contexts => contexts.length > 0 ? contexts[0].cookieStoreId : null,
+    () => null
+  );
+};
 
-browser.webNavigation.onBeforeNavigate.addListener(details => {
-  //console.debug('webNaviagation onBeforeNavigate');
-  if (details.tabId == abandonedTabId) {
-    console.debug('abandoned tab');
-    return;
-  }
-  if (isPrivilegedURL(details.url)) {
-    console.debug("Privileged URL, didn't try containers", details.url);
+// Only tabs the user opened as a new tab page (Ctrl+T, + button) inherit a
+// container. Links handed over by other applications start in an about:blank
+// tab and are left alone, as are tabs opened from links (they have an opener).
+browser.webNavigation.onBeforeNavigate.addListener(async details => {
+  if (details.frameId != 0 || details.tabId == abandonedTabId || isPrivilegedURL(details.url)) {
     return;
   }
 
-  // Get the facebook container cookieStoreId. Could this be moved to the setup phase?
-  browser.contextualIdentities.query({name: FACEBOOK_CONTAINER_NAME}).then(contexts => {
-    if (contexts.length > 0)
-      return contexts[0].cookieStoreId;
-    else
-      return null;
-  }, error => {
-    console.log('error obtaining fb context', error);
-    return null;
-  })
-  .then(fbCookieStoreId => {
-    browser.tabs.get(details.tabId).then(tab => {
-      console.debug('onBeforeNavigate', tab);
-      console.debug('blankPages.has(tab.url)', blankPages.has(tab.url));
-      console.debug('tab.openerTabId == undefined', tab.openerTabId == undefined);
-      console.debug('tab.cookieStoreId', tab.cookieStoreId);
-      console.debug('fbCookieStoreId', fbCookieStoreId);
-      console.debug('tab.cookieStoreId == defaultCookieStoreId', tab.cookieStoreId == defaultCookieStoreId);
-      if(
-        // tab will be pre-navigation still, so old URL here:
-        blankPages.has(tab.url)
-        // if we came from another tab, we should let the normal container inheritance
-        // happen without overriding it ourselves
-        && tab.openerTabId == undefined
-        // ...and nothing else has pushed it out of the default container (e.g. incognito)
-        && tab.cookieStoreId == defaultCookieStoreId
-        // ...this is the only way to find about customize tab
-        && tab.title != 'Customize Firefox'
-      ) {
-        // It'd be nice if tabs.update worked for this, but it doesn't.
-        // TODO: think about the chosen cookie store harder? This works great for new-tab
-        // from a container tab, but opening a link from an external handler might grab an
-        // unrelated window.
-        if (tab.windowId != browser.windows.WINDOW_ID_NONE) {
-          browser.tabs.query({windowId: tab.windowId}).then(tabs => {
-            console.debug('Window Tab Length', tabs.length);
-            console.debug('tabs[0].cookieStoreId', tabs[0].cookieStoreId);
-            if (tabs.length > 1 && tabs[0].cookieStoreId != defaultCookieStoreId && tabs[0].cookieStoreId != fbCookieStoreId) {
-              console.debug('Updating tab container');
-              updateLastCookieStoreId(tabs[0]);
-              openInDifferentContainer(lastCookieStoreId, tab, details.url);
-            }
-            else {
-              console.debug('Single Tab Window or first tab is facebook container');
-            }
-          }, e => console.error(e));
-        }
-        else {
-          console.debug('WINDOW_ID_NONE');
-        }
-      }
-    }, e => console.error(e));
-  }); // Query contexts
-});
+  const tab = await browser.tabs.get(details.tabId);
+  if (
+    tab.url != 'about:newtab'
+    || tab.openerTabId != undefined
+    || tab.cookieStoreId != defaultCookieStoreId
+    || tab.title == 'Customize Firefox'
+  ) {
+    return;
+  }
 
+  const active = activeTabs.get(tab.windowId);
+  if (!active || active.current != tab.id || active.previous == undefined) {
+    return;
+  }
 
-// DEBUG help for me later:
-/*
-browser.tabs.onCreated.addListener(tab => {
-  console.debug('tab onCreated', tab, tab.url);
-  browser.tabs.get(tab.id).then(tab => {
-    console.log('onCreated tabs.get', tab);
-  })
+  let source;
+  try {
+    source = await browser.tabs.get(active.previous);
+  } catch (e) {
+    return;
+  }
+
+  const storeId = source.cookieStoreId;
+  if (
+    storeId == defaultCookieStoreId
+    || storeId.startsWith(privateCookieStorePrefix)
+    || storeId == await fbCookieStoreId()
+  ) {
+    return;
+  }
+
+  openInDifferentContainer(storeId, tab, details.url);
 });
-browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  console.debug('tab onUpdated', tabId, changeInfo, tab);
-});
-*/
