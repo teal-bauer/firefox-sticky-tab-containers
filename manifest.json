@@ -1,18 +1,17 @@
 {
   "manifest_version": 2,
-  "name": "Sticky Window Containers",
-  "version": "1.0.4",
+  "name": "Sticky Window Containers (fork)",
+  "version": "1.1.0",
   "author": "Yiannis Chronakis",
-
-  "description": "Tabs open in the same container as the first tab in the window.",
-
+  "description": "New tabs open in the container of the tab they were opened from.",
   "icons": {
     "48": "icons/sticky-window-containers.svg",
     "96": "icons/sticky-window-containers.svg"
   },
-
   "background": {
-    "scripts": ["swc-background.js"]
+    "scripts": [
+      "swc-background.js"
+    ]
   },
   "permissions": [
     "<all_urls>",
@@ -20,5 +19,16 @@
     "cookies",
     "tabs",
     "webNavigation"
-  ]
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "sticky-window-containers@teal.is",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  }
 }
