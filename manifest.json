@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Sticky Window Containers (fork)",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Yiannis Chronakis",
   "description": "New tabs open in the container of the tab they were opened from.",
   "icons": {
@@ -30,5 +30,6 @@
         ]
       }
     }
-  }
+  },
+  "homepage_url": "https://github.com/teal-bauer/firefox-sticky-window-containers"
 }
