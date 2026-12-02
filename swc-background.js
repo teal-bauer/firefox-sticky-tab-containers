@@ -15,6 +15,42 @@ browser.tabs.onActivated.addListener(({tabId, previousTabId, windowId}) => {
 });
 browser.windows.onRemoved.addListener(windowId => activeTabs.delete(windowId));
 
+// Optional: links from other applications take the container of the tab that
+// was in front in the window Firefox opens them in.
+let followForExternalLinks = false;
+browser.storage.sync.get({externalLinks: false}).then(s => {
+  followForExternalLinks = s.externalLinks;
+});
+browser.storage.onChanged.addListener(changes => {
+  if (changes.externalLinks) followForExternalLinks = changes.externalLinks.newValue;
+});
+
+// Links from other applications arrive while no Firefox window has focus, or
+// right as Firefox raises a window for them. Tabs created while Firefox is in
+// use (Reopen in Container, other extensions) never count as external.
+const EXTERNAL_FOCUS_WINDOW_MS = 1000;
+let firefoxFocused = true;
+let focusRegainedAt = 0;
+const externalTabs = new Set();
+
+browser.windows.getLastFocused().then(w => {
+  firefoxFocused = w.focused;
+});
+browser.windows.onFocusChanged.addListener(windowId => {
+  if (windowId == browser.windows.WINDOW_ID_NONE) {
+    firefoxFocused = false;
+  } else {
+    if (!firefoxFocused) focusRegainedAt = Date.now();
+    firefoxFocused = true;
+  }
+});
+browser.tabs.onCreated.addListener(tab => {
+  if (!firefoxFocused || Date.now() - focusRegainedAt < EXTERNAL_FOCUS_WINDOW_MS) {
+    externalTabs.add(tab.id);
+  }
+});
+browser.tabs.onRemoved.addListener(tabId => externalTabs.delete(tabId));
+
 const openInDifferentContainer = function(cookieStoreId, tab, url) {
   const tabProperties = {
     active: true,
@@ -59,34 +95,19 @@ const fbCookieStoreId = function() {
   );
 };
 
-// Only tabs the user opened as a new tab page (Ctrl+T, + button) inherit a
-// container. Links handed over by other applications start in an about:blank
-// tab and are left alone, as are tabs opened from links (they have an opener).
-browser.webNavigation.onBeforeNavigate.addListener(async details => {
-  if (details.frameId != 0 || details.tabId == abandonedTabId || isPrivilegedURL(details.url)) {
-    return;
-  }
-
-  const tab = await browser.tabs.get(details.tabId);
-  if (
-    tab.url != 'about:newtab'
-    || tab.openerTabId != undefined
-    || tab.cookieStoreId != defaultCookieStoreId
-    || tab.title == 'Customize Firefox'
-  ) {
-    return;
-  }
-
+// Container of the tab that was in front before this tab was activated, or
+// null if there is nothing to inherit.
+const sourceContainer = async function(tab) {
   const active = activeTabs.get(tab.windowId);
   if (!active || active.current != tab.id || active.previous == undefined) {
-    return;
+    return null;
   }
 
   let source;
   try {
     source = await browser.tabs.get(active.previous);
   } catch (e) {
-    return;
+    return null;
   }
 
   const storeId = source.cookieStoreId;
@@ -95,10 +116,33 @@ browser.webNavigation.onBeforeNavigate.addListener(async details => {
     || storeId.startsWith(privateCookieStorePrefix)
     || storeId == await fbCookieStoreId()
   ) {
+    return null;
+  }
+  return storeId;
+};
+
+// Tabs the user opened as a new tab page (Ctrl+T, + button) inherit a
+// container, and with the option on, links from other applications. Other
+// tabs created with a URL (Reopen in Container, other extensions) and tabs
+// opened from links (they have an opener) are left alone.
+browser.webNavigation.onBeforeNavigate.addListener(async details => {
+  if (details.frameId != 0 || details.tabId == abandonedTabId || isPrivilegedURL(details.url)) {
     return;
   }
 
-  if (await macAssigned(details.url)) {
+  const tab = await browser.tabs.get(details.tabId);
+  const external = externalTabs.delete(tab.id) && tab.url == 'about:blank';
+  if (
+    !(tab.url == 'about:newtab' || (external && followForExternalLinks))
+    || tab.openerTabId != undefined
+    || tab.cookieStoreId != defaultCookieStoreId
+    || tab.title == 'Customize Firefox'
+  ) {
+    return;
+  }
+
+  const storeId = await sourceContainer(tab);
+  if (!storeId || await macAssigned(details.url)) {
     return;
   }
 

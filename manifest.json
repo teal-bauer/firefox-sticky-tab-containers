@@ -18,7 +18,8 @@
     "contextualIdentities",
     "cookies",
     "tabs",
-    "webNavigation"
+    "webNavigation",
+    "storage"
   ],
   "browser_specific_settings": {
     "gecko": {
@@ -31,5 +32,8 @@
       }
     }
   },
-  "homepage_url": "https://github.com/teal-bauer/firefox-sticky-window-containers"
+  "homepage_url": "https://github.com/teal-bauer/firefox-sticky-window-containers",
+  "options_ui": {
+    "page": "options.html"
+  }
 }
