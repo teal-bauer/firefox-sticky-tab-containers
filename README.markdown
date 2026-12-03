@@ -10,7 +10,7 @@ This is a fork of [Sticky Window Containers](https://github.com/chronakis/firefo
 - Only tabs opened as a new tab page are changed. Links from other applications, tabs opened by other extensions, and "Reopen in Container" keep the container Firefox gave them. Upstream issues 14 and 17.
 - The reopened tab stays in its window instead of jumping to the focused one. Upstream issue 19.
 - Sites assigned to a container in Multi-Account Containers are left to it, so they no longer open twice. Upstream issue 15.
-- Optional: links from other applications take the container of the tab that was in front in the window Firefox opens them in. Off by default; turn it on in the add-on's preferences.
+- Optional: links from other applications take the container of the tab that was in front in the window Firefox opens them in. Off by default; turn it on in the add-on's preferences. Such links are recognized by arriving while Firefox is in the background and without an originating page or extension, which keeps bookmarks, Reopen in Container and tabs opened by other extensions out.
 
 Multi-Account Containers is not required.
 
