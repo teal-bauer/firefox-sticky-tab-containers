@@ -8,6 +8,9 @@ need real focus changes, so set WINDOW_MANAGER to a window manager command
     xvfb-run -a uv run --with selenium python test/e2e.py web-ext-artifacts/addon.zip --mac multi-account-containers.xpi
 """
 import argparse
+import json
+import tempfile
+import zipfile
 import http.server
 import os
 import subprocess
@@ -48,6 +51,24 @@ def serve():
     return f"http://127.0.0.1:{srv.server_address[1]}"
 
 
+HELPER_ID = "tab-opener@test"
+
+
+def helper_addon():
+    """A second extension that opens a tab on request after a delay."""
+    path = os.path.join(tempfile.mkdtemp(), "helper.zip")
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("manifest.json", json.dumps({
+            "manifest_version": 2, "name": "tab opener", "version": "1",
+            "browser_specific_settings": {"gecko": {"id": HELPER_ID}},
+            "background": {"scripts": ["bg.js"]}, "permissions": ["tabs"]}))
+        z.writestr("bg.js", """
+            browser.runtime.onMessage.addListener(m => {
+              setTimeout(() => browser.tabs.create({url: m.url}), m.delay);
+            });""")
+    return path
+
+
 class Browser:
     def __init__(self, addon, mac):
         self.wm = None
@@ -68,6 +89,7 @@ class Browser:
         if mac:
             self.d.install_addon(mac)
         self.d.install_addon(addon, temporary=True)
+        self.d.install_addon(helper_addon(), temporary=True)
         self.profile = self.d.capabilities["moz:profile"]
         time.sleep(1.5)
 
@@ -140,6 +162,23 @@ class Browser:
         self.d.close()
         self.d.switch_to.window(self.d.window_handles[0])
         time.sleep(0.5)
+
+    def extension_opens_later(self, url, delay_ms):
+        """Have another extension open a tab after delay_ms."""
+        uuid = self.chrome("""
+            return JSON.parse(Services.prefs.getStringPref('extensions.webextensions.uuids'))[arguments[0]];
+        """, HELPER_ID)
+        self.d.switch_to.window(self.d.window_handles[0])
+        self.d.switch_to.new_window("tab")
+        self.d.get(f"moz-extension://{uuid}/manifest.json")
+        self.d.execute_script("browser.runtime.sendMessage({url: arguments[0], delay: arguments[1]});", url, delay_ms)
+        self.d.close()
+        self.d.switch_to.window(self.d.window_handles[0])
+
+    def bookmark_in_new_tab(self, win, url):
+        """What opening a bookmark or history entry in a new tab does."""
+        self.chrome("wins()[arguments[0]].openTrustedLinkIn(arguments[1], 'tab');", win, url)
+        time.sleep(1.5)
 
     def external(self, url):
         """A link handed over by another application, which has focus at the time."""
@@ -292,6 +331,25 @@ def main():
         t = tabs_for(b.tabs(), f"{base}/reopen7")
         check("Option on: Reopen in No Container still stays without container", len(t) == 1 and t[0]["ctx"] == 0, t)
 
+        b.select(0, 1)
+        b.bookmark_in_new_tab(0, f"{base}/bookmark7")
+        t = tabs_for(b.tabs(), f"{base}/bookmark7")
+        check("Option on: bookmark opened in a new tab stays without container", len(t) == 1 and t[0]["ctx"] == 0, t)
+
+        b.select(0, 1)
+        b.extension_opens_later(f"{base}/extension7", 2500)
+        b.select(0, 1)
+        assert b.tabs()[1]["ctx"] == WORK, b.tabs()
+        b.blur()
+        time.sleep(3.0)
+        t = tabs_for(b.tabs(), f"{base}/extension7")
+        check("Option on: tab opened by another extension while Firefox is in the background stays without container",
+              len(t) == 1 and t[0]["ctx"] == 0, t)
+
+        b.focus(0)
+        # Tabs opened within a second of Firefox regaining focus may count as
+        # external; a user switching back and opening one that fast is rare.
+        time.sleep(1.2)
         b.open_tab(0, f"{base}/plain7", 0)
         b.external(f"{base}/external7plain")
         t = tabs_for(b.tabs(), f"{base}/external7plain")
